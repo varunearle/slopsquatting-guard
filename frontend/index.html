@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Slopsquatting Guard — package integrity inspection</title>
+<meta name="description" content="Blocks hallucinated and typosquatted packages before they resolve. Scores any npm or PyPI dependency on six live registry signals." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:        #16202b;
+    --ink-deep:   #101922;
+    --ink-soft:   #4a5765;
+    --manila:     #e4dcc5;
+    --panel:      #efe9d9;
+    --panel-2:    #e8e1ce;
+    --rule:       #b3a68a;
+    --rule-soft:  #c9bfa6;
+    --red:        #b02e26;
+    --olive:      #4f6b45;
+    --amber:      #b0700f;
+    --violet:     #5a4a7a;
+    --side-text:  #9fadbb;
+
+    --display: "Archivo Black", "Arial Black", sans-serif;
+    --body:    "IBM Plex Sans", system-ui, sans-serif;
+    --mono:    "IBM Plex Mono", ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--manila);
+    background-image:
+      repeating-linear-gradient(90deg, rgba(22,32,43,.026) 0 1px, transparent 1px 4px),
+      repeating-linear-gradient(0deg,  rgba(22,32,43,.018) 0 1px, transparent 1px 4px);
+    color: var(--ink);
+    font-family: var(--body);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .u-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px;
+    padding: 0; margin: -1px; overflow: hidden;
+    clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+  }
+
+  /* ============ shell ============ */
+
+  .shell { display: flex; min-height: 100vh; }
+
+  .sidebar {
+    flex: 0 0 218px;
+    background: var(--ink);
+    color: var(--side-text);
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }
+
+  .sidebar-brand {
+    padding: 20px 18px 18px;
+    border-bottom: 1px solid rgba(255,255,255,.12);
+    display: flex;
+    gap: 11px;
+    align-items: center;
+  }
+  .brand-glyph {
+    width: 30px; height: 30px;
+    border: 2px solid var(--manila);
+    display: grid; place-items: center;
+    font-family: var(--display);
+    font-size: 14px;
+    color: var(--manila);
+    flex: 0 0 auto;
+  }
+  .brand-id { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--manila); letter-spacing: .04em; }
+  .brand-sub { font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; color: var(--side-text); text-transform: uppercase; }
+
+  .sidebar-nav { padding: 14px 0; flex: 1; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%;
+    padding: 11px 18px;
+    background: transparent;
+    border: 0;
+    border-left: 3px solid transparent;
+    color: var(--side-text);
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav-item:hover { background: rgba(255,255,255,.06); color: var(--manila); }
+  .nav-item[aria-current="page"] {
+    background: rgba(255,255,255,.10);
+    border-left-color: var(--red);
+    color: #fff;
+    font-weight: 600;
+  }
+  .nav-item:focus-visible { outline: 2px solid var(--manila); outline-offset: -2px; }
+  .nav-dot { width: 6px; height: 6px; background: currentColor; flex: 0 0 auto; }
+
+  .sidebar-foot { padding: 16px 18px 20px; border-top: 1px solid rgba(255,255,255,.12); }
+  .btn-newscan {
+    width: 100%;
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+    letter-spacing: .1em; text-transform: uppercase;
+    padding: 12px 10px;
+    background: var(--manila); color: var(--ink);
+    border: 0; cursor: pointer;
+  }
+  .btn-newscan:hover { background: #fff; }
+  .btn-newscan:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+  .sidebar-meta { font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--side-text); margin-top: 14px; line-height: 1.9; }
+  .sidebar-meta b { color: var(--manila); font-weight: 500; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .content { flex: 1; padding: 0 34px; max-width: 1080px; width: 100%; }
+
+  /* ============ masthead ============ */
+
+  .masthead {
+    display: flex; flex-wrap: wrap; gap: 18px;
+    align-items: flex-end; justify-content: space-between;
+    padding: 30px 0 16px;
+    border-bottom: 3px solid var(--ink);
+  }
+  .wordmark {
+    font-family: var(--display);
+    font-size: clamp(24px, 3.2vw, 34px);
+    line-height: .96;
+    letter-spacing: -.03em;
+    text-transform: uppercase;
+    margin: 0;
+  }
+  .wordmark span { display: block; }
+  .masthead-sub { margin: 9px 0 0; max-width: 46ch; }
+  .masthead-right { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+  .top-nav { display: flex; gap: 20px; }
+  .top-nav a { font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); text-decoration: none; border-bottom: 1px solid transparent; }
+  .top-nav a:hover { color: var(--ink); border-bottom-color: var(--ink); }
+  .form-no {
+    border: 1px solid var(--rule);
+    padding: 8px 12px;
+    text-align: right;
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: .13em; text-transform: uppercase;
+    color: var(--ink-soft); line-height: 1.75;
+  }
+  .form-no b { color: var(--ink); font-weight: 600; }
+
+  /* ============ intake ============ */
+
+  .section-head {
+    display: flex; align-items: center; gap: 10px;
+    margin: 28px 0 12px;
+  }
+  .section-head::after { content: ""; flex: 1; height: 1px; background: var(--rule-soft); }
+  .section-head .marker { width: 9px; height: 9px; background: var(--ink); flex: 0 0 auto; }
+
+  .intake-row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .grow { flex: 1 1 280px; min-width: 0; }
+
+  .eco-toggle { display: inline-flex; border: 2px solid var(--ink); background: var(--panel); }
+  .eco-toggle button {
+    font-family: var(--mono); font-size: 12.5px; font-weight: 500;
+    letter-spacing: .08em; text-transform: uppercase;
+    padding: 0 18px; min-height: 46px;
+    border: 0; background: transparent; color: var(--ink-soft); cursor: pointer;
+  }
+  .eco-toggle button[aria-pressed="true"] { background: var(--ink); color: var(--manila); }
+  .eco-toggle button:focus-visible { outline: 3px solid var(--violet); outline-offset: -3px; }
+
+  input[type="text"], textarea {
+    font-family: var(--mono); font-size: 14.5px; color: var(--ink);
+    background: var(--panel); border: 2px solid var(--ink);
+    padding: 11px 14px; width: 100%; min-height: 46px;
+  }
+  input::placeholder, textarea::placeholder { color: #98917e; }
+  input:focus-visible, textarea:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+
+  .btn {
+    font-family: var(--mono); font-size: 12px; font-weight: 600;
+    letter-spacing: .12em; text-transform: uppercase;
+    padding: 0 24px; min-height: 46px;
+    border: 2px solid var(--ink); background: var(--ink); color: var(--manila);
+    cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--red); border-color: var(--red); }
+  .btn:disabled { opacity: .45; cursor: progress; }
+  .btn:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+  .btn-ghost { background: transparent; color: var(--ink); }
+  .btn-ghost:hover:not(:disabled) { background: var(--ink); color: var(--manila); }
+
+  .samples { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .chip {
+    font-family: var(--mono); font-size: 12px;
+    padding: 6px 11px; border: 1px dashed var(--rule);
+    background: transparent; color: var(--ink); cursor: pointer;
+  }
+  .chip:hover { border-style: solid; background: var(--panel); }
+  .chip:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+
+  details.bulk { margin-top: 20px; }
+  details.bulk summary {
+    font-family: var(--mono); font-size: 11.5px; letter-spacing: .1em;
+    text-transform: uppercase; cursor: pointer; color: var(--ink-soft); padding: 6px 0;
+  }
+  details.bulk summary:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+  details.bulk textarea { margin-top: 10px; min-height: 140px; resize: vertical; }
+  details.bulk .btn { margin-top: 10px; }
+
+  /* ============ results ============ */
+
+  #results { padding-top: 26px; }
+
+  .empty {
+    border: 1px dashed var(--rule);
+    background: rgba(239,233,217,.45);
+    padding: 56px 24px; text-align: center;
+    font-family: var(--mono); font-size: 12.5px;
+    color: var(--ink-soft); line-height: 2;
+  }
+
+  .summary-bar { display: flex; flex-wrap: wrap; border: 2px solid var(--ink); background: var(--panel); margin-bottom: 20px; }
+  .summary-cell { flex: 1 1 100px; padding: 11px 14px; border-right: 1px solid var(--rule-soft); }
+  .summary-cell:last-child { border-right: 0; }
+  .summary-cell dd { font-family: var(--display); font-size: 24px; margin: 3px 0 0; line-height: 1; }
+
+  .record { border: 2px solid var(--ink); background: var(--panel); margin-bottom: 18px; }
+  .record-stripe { height: 6px; }
+  .record.compact { border-left-width: 6px; }
+
+  .record-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 18px 20px 16px; }
+  .record-body { min-width: 0; }
+  .pkg-name { font-family: var(--mono); font-size: clamp(18px, 2.6vw, 23px); font-weight: 600; margin: 4px 0 0; word-break: break-all; line-height: 1.25; }
+  .headline { font-size: 14px; color: var(--ink-soft); margin: 9px 0 0; max-width: 62ch; }
+
+  .facts { display: flex; flex-wrap: wrap; gap: 0; border-top: 1px solid var(--rule-soft); }
+  .fact { padding: 9px 20px; border-right: 1px solid var(--rule-soft); }
+  .fact:last-child { border-right: 0; }
+  .fact b { display: block; font-family: var(--mono); font-size: 13px; font-weight: 600; margin-top: 2px; }
+
+  /* the stamp — signature element */
+  .stamp {
+    flex: 0 0 auto;
+    font-family: var(--display);
+    font-size: clamp(19px, 3vw, 26px);
+    letter-spacing: .04em; text-transform: uppercase;
+    padding: 15px 21px 12px;
+    border: 4px double currentColor;
+    text-align: center; line-height: 1;
+    transform: rotate(-7deg);
+    opacity: .9; mix-blend-mode: multiply;
+    animation: stamp-land .3s cubic-bezier(.2,.9,.3,1.2) both;
+  }
+  .stamp small { display: block; font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .1em; margin-top: 7px; opacity: .85; }
+  @keyframes stamp-land { from { transform: rotate(-7deg) scale(2); opacity: 0; } to { transform: rotate(-7deg) scale(1); opacity: .9; } }
+
+  .verdict-word { flex: 0 0 auto; font-family: var(--display); font-size: clamp(18px, 2.6vw, 24px); letter-spacing: .03em; text-transform: uppercase; }
+  .verdict-word small { display: block; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--ink-soft); margin-top: 5px; text-align: right; }
+
+  @media (prefers-reduced-motion: reduce) { .stamp { animation: none; } }
+
+  .v-BLOCK   { color: var(--red); }
+  .v-PHANTOM { color: var(--violet); }
+  .v-REVIEW  { color: var(--amber); }
+  .v-CLEAR   { color: var(--olive); }
+  .v-UNKNOWN { color: var(--ink-soft); }
+  .s-BLOCK   { background: var(--red); }
+  .s-PHANTOM { background: var(--violet); }
+  .s-REVIEW  { background: var(--amber); }
+  .s-CLEAR   { background: var(--olive); }
+  .s-UNKNOWN { background: var(--rule); }
+  .bd-BLOCK   { border-left-color: var(--red); }
+  .bd-PHANTOM { border-left-color: var(--violet); }
+  .bd-REVIEW  { border-left-color: var(--amber); }
+  .bd-CLEAR   { border-left-color: var(--olive); }
+  .bd-UNKNOWN { border-left-color: var(--rule); }
+
+  table.signals { width: 100%; border-collapse: collapse; }
+  table.signals caption { text-align: left; padding: 14px 20px 6px; border-top: 1px solid var(--rule-soft); }
+  table.signals th {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .13em;
+    text-transform: uppercase; color: var(--ink-soft); font-weight: 500;
+    text-align: left; padding: 5px 20px; border-bottom: 1px solid var(--rule);
+  }
+  table.signals td { padding: 12px 20px; border-bottom: 1px dotted var(--rule-soft); vertical-align: top; font-size: 13.5px; }
+  table.signals tr:last-child td { border-bottom: 0; }
+  .sig-name { font-weight: 600; white-space: nowrap; }
+  .sig-name i { display: inline-block; width: 7px; height: 7px; margin-right: 8px; vertical-align: middle; }
+  .sig-finding { color: var(--ink-soft); }
+  .sig-detail { display: block; font-size: 12px; color: var(--ink-soft); margin-top: 5px; max-width: 58ch; }
+  .sig-unavailable .sig-name, .sig-unavailable .sig-finding { opacity: .5; }
+
+  .meter { width: 90px; height: 8px; background: var(--panel-2); border: 1px solid var(--rule); }
+  .meter i { display: block; height: 100%; background: var(--ink); }
+  .meter-hi  i { background: var(--red); }
+  .meter-mid i { background: var(--amber); }
+  .meter-lo  i { background: var(--olive); }
+  .weight { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+
+  .note { font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); padding: 11px 20px; border-top: 1px solid var(--rule-soft); background: var(--panel-2); }
+  .error { border: 2px solid var(--red); background: var(--panel); color: var(--red); padding: 16px 20px; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+  .loading { font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft); padding: 34px 0; letter-spacing: .1em; }
+  .loading::after { content: ""; display: inline-block; width: 7px; height: 7px; background: var(--red); margin-left: 8px; animation: blink 1s steps(2) infinite; vertical-align: middle; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ============ methodology ============ */
+
+  .methodology { margin-top: 48px; border-top: 3px solid var(--ink); padding-top: 20px; }
+  .method-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; margin-top: 12px; }
+  .method-cols p { font-size: 13.5px; color: var(--ink-soft); margin: 0 0 11px; }
+  .method-cols code { font-family: var(--mono); font-size: 12.5px; background: var(--panel); padding: 1px 5px; border: 1px solid var(--rule); }
+
+  .weights-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  .weights-table td { font-family: var(--mono); font-size: 12.5px; padding: 7px 0; border-bottom: 1px dotted var(--rule-soft); }
+  .weights-table td:last-child { text-align: right; font-weight: 600; }
+
+  /* ============ footer ============ */
+
+  .footer {
+    margin-top: 50px;
+    border-top: 1px solid var(--rule);
+    background: var(--panel-2);
+    padding: 14px 34px;
+    display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between;
+  }
+  .footer span, .footer a { font-family: var(--mono); font-size: 9.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--ink-soft); text-decoration: none; }
+  .footer a:hover { color: var(--ink); }
+
+  /* ============ views ============ */
+
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .feed-note { font-size: 13.5px; color: var(--ink-soft); max-width: 66ch; margin: 0 0 18px; }
+
+  /* ============ responsive ============ */
+
+  @media (max-width: 900px) {
+    .shell { flex-direction: column; }
+    .sidebar { flex: none; height: auto; position: static; flex-direction: row; align-items: center; flex-wrap: wrap; }
+    .sidebar-brand { border-bottom: 0; border-right: 1px solid rgba(255,255,255,.12); padding: 14px 16px; }
+    .sidebar-nav { display: flex; padding: 0; overflow-x: auto; flex: 1 1 100%; border-top: 1px solid rgba(255,255,255,.12); }
+    .nav-item { border-left: 0; border-bottom: 3px solid transparent; white-space: nowrap; padding: 12px 16px; }
+    .nav-item[aria-current="page"] { border-left-color: transparent; border-bottom-color: var(--red); }
+    .sidebar-foot { border-top: 0; padding: 12px 16px; margin-left: auto; }
+    .sidebar-meta { display: none; }
+    .btn-newscan { padding: 10px 18px; }
+    .content { padding: 0 20px; }
+    .method-cols { grid-template-columns: 1fr; gap: 0; }
+    .footer { padding: 14px 20px; }
+  }
+
+  @media (max-width: 620px) {
+    .masthead { padding-top: 22px; }
+    .masthead-right { align-items: flex-start; }
+    .record-head { flex-direction: column-reverse; align-items: flex-start; }
+    .stamp, .verdict-word { align-self: flex-end; }
+    .verdict-word small { text-align: left; }
+
+    /* a four-column table cannot survive a phone — stack each signal */
+    table.signals thead { position: absolute; left: -9999px; }
+    table.signals caption { padding: 14px 16px 4px; }
+    table.signals tr { display: block; padding: 13px 16px; border-bottom: 1px dotted var(--rule-soft); }
+    table.signals tr:last-child { border-bottom: 0; }
+    table.signals td { display: block; padding: 0; border: 0; }
+    .sig-name { margin-bottom: 4px; white-space: normal; }
+    .sig-finding { margin-bottom: 8px; }
+    table.signals td:nth-child(3) { display: inline-block; vertical-align: middle; }
+    table.signals td:nth-child(4) { display: inline-block; margin-left: 10px; vertical-align: middle; }
+    .summary-cell { flex: 1 1 33%; }
+    .fact { border-right: 0; border-bottom: 1px solid var(--rule-soft); flex: 1 1 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+
+  <!-- ============ sidebar ============ -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-glyph" aria-hidden="true">SG</div>
+      <div>
+        <div class="brand-id">GUARD_ADMIN</div>
+        <div class="brand-sub">Inspection desk</div>
+      </div>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Sections">
+      <button type="button" class="nav-item" data-view="dashboard" aria-current="page">
+        <span class="nav-dot" aria-hidden="true"></span>Dashboard
+      </button>
+      <button type="button" class="nav-item" data-view="feed">
+        <span class="nav-dot" aria-hidden="true"></span>Live_feed
+      </button>
+      <button type="button" class="nav-item" data-view="logs">
+        <span class="nav-dot" aria-hidden="true"></span>Threat_logs
+      </button>
+      <button type="button" class="nav-item" data-view="config">
+        <span class="nav-dot" aria-hidden="true"></span>System_config
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <button type="button" class="btn-newscan" id="new-scan">New scan</button>
+      <div class="sidebar-meta">
+        Registries <b>npm · pypi</b><br />
+        Corpus <b id="meta-corpus">—</b><br />
+        Session checks <b id="meta-count">0</b>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ main ============ -->
+  <div class="main">
+    <div class="content">
+
+      <header class="masthead">
+        <div>
+          <h1 class="wordmark"><span>Slopsquatting</span><span>Guard</span></h1>
+          <p class="masthead-sub u-label">Dept. of package integrity — models invent package names, attackers register them</p>
+        </div>
+        <div class="masthead-right">
+          <nav class="top-nav" aria-label="Reference">
+            <a href="#methodology">Methodology</a>
+            <a href="#" data-view-link="config">Registry</a>
+            <a href="#" data-view-link="logs">Protocols</a>
+          </nav>
+          <div class="form-no">
+            Form <b>SG&#8209;01</b><br />
+            Registry inspection<br />
+            npm &amp; pypi
+          </div>
+        </div>
+      </header>
+
+      <!-- ---------- dashboard ---------- -->
+      <section class="view active" id="view-dashboard">
+
+        <div class="section-head">
+          <span class="marker" aria-hidden="true"></span>
+          <h2 class="u-label" style="margin:0;">Declare a package</h2>
+        </div>
+
+        <div class="intake-row">
+          <div class="eco-toggle" role="group" aria-label="Ecosystem">
+            <button type="button" id="eco-npm" aria-pressed="true">npm</button>
+            <button type="button" id="eco-pypi" aria-pressed="false">PyPI</button>
+          </div>
+          <div class="grow">
+            <label class="sr-only" for="pkg">Package name</label>
+            <input type="text" id="pkg" placeholder="package_identifier" autocomplete="off" spellcheck="false" />
+          </div>
+          <button type="button" class="btn" id="check">Check compliance</button>
+        </div>
+
+        <div class="samples">
+          <span class="u-label">Samples</span>
+          <button type="button" class="chip" data-eco="npm"  data-pkg="express">npm&nbsp;·&nbsp;express</button>
+          <button type="button" class="chip" data-eco="npm"  data-pkg="lodahs">npm&nbsp;·&nbsp;lodahs</button>
+          <button type="button" class="chip" data-eco="npm"  data-pkg="requets">npm&nbsp;·&nbsp;requets</button>
+          <button type="button" class="chip" data-eco="pypi" data-pkg="reqeusts">pypi&nbsp;·&nbsp;reqeusts</button>
+          <button type="button" class="chip" data-eco="pypi" data-pkg="requests">pypi&nbsp;·&nbsp;requests</button>
+        </div>
+
+        <details class="bulk">
+          <summary>Scan a whole manifest instead</summary>
+          <label class="u-label" for="manifest" style="display:block;margin-top:8px;">Paste a package.json, a requirements.txt, or source code with imports</label>
+          <textarea id="manifest" spellcheck="false" placeholder='{ "dependencies": { "express": "^4.18.0", "lodahs": "^1.0.0" } }'></textarea>
+          <button type="button" class="btn btn-ghost" id="scan">Execute scan</button>
+        </details>
+
+        <div id="results" aria-live="polite">
+          <p class="empty">
+            Enter a package name above.<br />
+            Every result shows the six signals it was scored on, and what each one found.
+          </p>
+        </div>
+
+        <section class="methodology" id="methodology">
+          <div class="section-head">
+            <span class="marker" aria-hidden="true"></span>
+            <h2 class="u-label" style="margin:0;">Methodology / algorithm</h2>
+          </div>
+          <div class="method-cols">
+            <div>
+              <p>
+                Six signal families are measured against live registry metadata: name similarity
+                to a vendored corpus of widely installed packages, registry footprint, adoption,
+                provenance, install-time lifecycle scripts, and publisher history. Each returns a
+                risk value, and the verdict is their weighted mean.
+              </p>
+              <p>
+                A signal that cannot be measured on a given host is marked unavailable and its
+                weight is redistributed, so a missing data source never reads as safe.
+              </p>
+            </div>
+            <div>
+              <p>
+                Two rules override the mean. A package sitting a single edit from a reference name
+                is never cleared automatically, because that is the case a patient attacker can
+                dress up with an aged account and a real repository link. And a name the registry
+                is holding after a malware takedown is blocked outright — that is not a heuristic,
+                the registry has already acted.
+              </p>
+              <p>
+                <code>PHANTOM</code> means the name does not exist at all. The model hallucinated
+                it, and no substitute should be installed in its place.
+              </p>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- ---------- live feed ---------- -->
+      <section class="view" id="view-feed">
+        <div class="section-head">
+          <span class="marker" aria-hidden="true"></span>
+          <h2 class="u-label" style="margin:0;">Live feed — PyPI, published minutes ago</h2>
+        </div>
+        <p class="feed-note">
+          Packages published to PyPI in the last few minutes, scored as they arrive. This is the
+          hardest population for a scanner like this: brand new, no adoption yet, often no
+          repository link. Nothing here should be blocked — that is the point of showing it.
+        </p>
+        <button type="button" class="btn" id="feed-refresh">Pull latest</button>
+        <div id="feed-results" aria-live="polite" style="padding-top:24px;">
+          <p class="empty">Press pull latest to score the newest packages on the index.</p>
+        </div>
+      </section>
+
+      <!-- ---------- threat logs ---------- -->
+      <section class="view" id="view-logs">
+        <div class="section-head">
+          <span class="marker" aria-hidden="true"></span>
+          <h2 class="u-label" style="margin:0;">Threat logs — this session</h2>
+        </div>
+        <div id="log-results">
+          <p class="empty">No inspections recorded yet this session.</p>
+        </div>
+      </section>
+
+      <!-- ---------- system config ---------- -->
+      <section class="view" id="view-config">
+        <div class="section-head">
+          <span class="marker" aria-hidden="true"></span>
+          <h2 class="u-label" style="margin:0;">System config</h2>
+        </div>
+        <div class="method-cols">
+          <div>
+            <p class="u-label" style="margin-bottom:6px;">Signal weights</p>
+            <table class="weights-table" id="weights-table"><tbody>
+              <tr><td colspan="2">Loading from the service…</td></tr>
+            </tbody></table>
+          </div>
+          <div>
+            <p class="u-label" style="margin-bottom:6px;">Thresholds and corpus</p>
+            <table class="weights-table" id="thresholds-table"><tbody>
+              <tr><td colspan="2">Loading from the service…</td></tr>
+            </tbody></table>
+            <p style="margin-top:16px;">
+              These values are read from <code>/api/corpus</code> at page load, so what is shown
+              here is what the running service is actually using.
+            </p>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <footer class="footer">
+      <span>Property of Slopsquatting Guard — registry inspection desk</span>
+      <span>
+        <a href="#methodology">Methodology</a> ·
+        <a href="/api/corpus">Methods_api</a> ·
+        <a href="/healthz">Status</a>
+      </span>
+    </footer>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var API = window.location.origin;
+  var ecosystem = "npm";
+  var sessionLog = [];
+
+  function $(id) { return document.getElementById(id); }
+
+  function escapeHtml(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  /* ---------- view switching ---------- */
+
+  function showView(name) {
+    Array.prototype.forEach.call(document.querySelectorAll(".view"), function (v) {
+      v.classList.toggle("active", v.id === "view-" + name);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (b) {
+      if (b.getAttribute("data-view") === name) {
+        b.setAttribute("aria-current", "page");
+      } else {
+        b.removeAttribute("aria-current");
+      }
+    });
+    if (name === "logs") { renderLogs(); }
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (b) {
+    b.addEventListener("click", function () { showView(b.getAttribute("data-view")); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-view-link]"), function (a) {
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      showView(a.getAttribute("data-view-link"));
+    });
+  });
+
+  $("new-scan").addEventListener("click", function () {
+    showView("dashboard");
+    $("pkg").value = "";
+    $("results").innerHTML = '<p class="empty">Enter a package name above.<br />' +
+      "Every result shows the six signals it was scored on, and what each one found.</p>";
+    $("pkg").focus();
+  });
+
+  /* ---------- inputs ---------- */
+
+  function setEcosystem(next) {
+    ecosystem = next;
+    $("eco-npm").setAttribute("aria-pressed", String(next === "npm"));
+    $("eco-pypi").setAttribute("aria-pressed", String(next === "pypi"));
+  }
+  $("eco-npm").addEventListener("click", function () { setEcosystem("npm"); });
+  $("eco-pypi").addEventListener("click", function () { setEcosystem("pypi"); });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (chip) {
+    chip.addEventListener("click", function () {
+      setEcosystem(chip.getAttribute("data-eco"));
+      $("pkg").value = chip.getAttribute("data-pkg");
+      runCheck();
+    });
+  });
+
+  $("check").addEventListener("click", runCheck);
+  $("pkg").addEventListener("keydown", function (e) { if (e.key === "Enter") { runCheck(); } });
+  $("scan").addEventListener("click", runScan);
+  $("feed-refresh").addEventListener("click", runFeed);
+
+  /* ---------- rendering ---------- */
+
+  function meterClass(risk) {
+    if (risk >= 0.6) { return "meter meter-hi"; }
+    if (risk >= 0.3) { return "meter meter-mid"; }
+    return "meter meter-lo";
+  }
+
+  function stampCaption(item) {
+    if (item.verdict === "PHANTOM") { return "does not exist"; }
+    if (item.verdict === "UNKNOWN") { return "not verified"; }
+    return "risk " + item.score_percent + "%";
+  }
+
+  function renderSignals(signals) {
+    if (!signals || !signals.length) { return ""; }
+    var rows = signals.map(function (s) {
+      var pct = Math.round(s.risk * 100);
+      var meter = s.available
+        ? '<div class="' + meterClass(s.risk) + '" role="img" aria-label="risk ' + pct + ' percent"><i style="width:' + pct + '%"></i></div>'
+        : '<span class="weight">n/a</span>';
+      var weight = s.available
+        ? '<span class="weight">' + Math.round(s.weight * 100) + "%</span>"
+        : '<span class="weight">reallocated</span>';
+      var dotColor = s.risk >= 0.6 ? "var(--red)" : (s.risk >= 0.3 ? "var(--amber)" : "var(--olive)");
+      var detail = s.detail ? '<span class="sig-detail">' + escapeHtml(s.detail) + "</span>" : "";
+      return '<tr class="' + (s.available ? "" : "sig-unavailable") + '">' +
+        '<td class="sig-name"><i style="background:' + dotColor + '" aria-hidden="true"></i>' + escapeHtml(s.label) + "</td>" +
+        '<td class="sig-finding">' + escapeHtml(s.finding) + detail + "</td>" +
+        "<td>" + meter + "</td><td>" + weight + "</td></tr>";
+    }).join("");
+
+    return '<table class="signals"><caption class="u-label">Signal declaration</caption>' +
+      "<thead><tr><th>Signal name</th><th>Finding</th><th>Risk level</th><th>Weight</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody></table>";
+  }
+
+  function renderRecord(item, compact) {
+    var badge = compact
+      ? '<div class="verdict-word v-' + escapeHtml(item.verdict) + '">' + escapeHtml(item.verdict) +
+        "<small>" + escapeHtml(stampCaption(item)) + "</small></div>"
+      : '<div class="stamp v-' + escapeHtml(item.verdict) + '">' + escapeHtml(item.verdict) +
+        "<small>" + escapeHtml(stampCaption(item)) + "</small></div>";
+
+    var stripe = compact ? "" : '<div class="record-stripe s-' + escapeHtml(item.verdict) + '"></div>';
+    var classes = "record" + (compact ? " compact bd-" + escapeHtml(item.verdict) : "");
+
+    var facts = '<div class="facts">' +
+      '<div class="fact"><span class="u-label">Threat score</span><b>' + item.score_percent + "/100</b></div>" +
+      '<div class="fact"><span class="u-label">Source</span><b>' +
+        escapeHtml(item.ecosystem === "npm" ? "npmjs.com" : "pypi.org") + "</b></div>" +
+      (item.nearest_popular
+        ? '<div class="fact"><span class="u-label">Nearest reference</span><b>' +
+          escapeHtml(item.nearest_popular) + " (" + item.nearest_distance + " edit)</b></div>"
+        : "") +
+      "</div>";
+
+    var notes = (item.registry_notes || []).length
+      ? '<p class="note">' + escapeHtml(item.registry_notes.join(" · ")) + "</p>" : "";
+
+    return '<article class="' + classes + '">' + stripe +
+      '<div class="record-head"><div class="record-body">' +
+        '<span class="u-label">Target identifier — ' + escapeHtml(item.ecosystem) + "</span>" +
+        '<h3 class="pkg-name">' + escapeHtml(item.name) + "</h3>" +
+        '<p class="headline">' + escapeHtml(item.headline) + "</p>" +
+      "</div>" + badge + "</div>" +
+      facts + renderSignals(item.signals) + notes + "</article>";
+  }
+
+  function renderSummary(summary) {
+    var cells = [["checked", summary.total], ["blocked", summary.blocked],
+                 ["phantom", summary.phantom], ["review", summary.review], ["clear", summary.clear]];
+    return '<dl class="summary-bar">' + cells.map(function (c) {
+      return '<div class="summary-cell"><dt class="u-label">' + c[0] + "</dt><dd>" + c[1] + "</dd></div>";
+    }).join("") + "</dl>";
+  }
+
+  function recordLog(items) {
+    items.forEach(function (i) { sessionLog.unshift(i); });
+    sessionLog = sessionLog.slice(0, 50);
+    $("meta-count").textContent = String(sessionLog.length);
+  }
+
+  function renderLogs() {
+    if (!sessionLog.length) {
+      $("log-results").innerHTML = '<p class="empty">No inspections recorded yet this session.</p>';
+      return;
+    }
+    $("log-results").innerHTML = sessionLog.map(function (i) { return renderRecord(i, true); }).join("");
+  }
+
+  /* ---------- network ---------- */
+
+  function busy(target, state, label) {
+    $("check").disabled = state;
+    $("scan").disabled = state;
+    $("feed-refresh").disabled = state;
+    if (state) { target.innerHTML = '<p class="loading">' + escapeHtml(label) + "</p>"; }
+  }
+
+  function showError(target, message) {
+    target.innerHTML = '<div class="error" role="alert">' + escapeHtml(message) + "</div>";
+  }
+
+  async function call(path, options) {
+    var response = await fetch(API + path, options);
+    var data = null;
+    try { data = await response.json(); } catch (e) { data = null; }
+    if (!response.ok) {
+      var detail = data && data.detail ? data.detail : "Request failed with status " + response.status + ".";
+      throw new Error(typeof detail === "string" ? detail : "Request failed.");
+    }
+    return data;
+  }
+
+  function post(path, payload) {
+    return call(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+  }
+
+  async function runCheck() {
+    var name = $("pkg").value.trim();
+    var target = $("results");
+    if (!name) { showError(target, "Enter a package name first."); $("pkg").focus(); return; }
+    busy(target, true, "Querying the " + ecosystem + " registry");
+    try {
+      var data = await post("/api/check", { name: name, ecosystem: ecosystem });
+      target.innerHTML = renderRecord(data, false);
+      recordLog([data]);
+    } catch (err) {
+      showError(target, err.message + " Check your connection and try again.");
+    } finally { busy(target, false); }
+  }
+
+  async function runScan() {
+    var content = $("manifest").value.trim();
+    var target = $("results");
+    if (!content) { showError(target, "Paste a manifest or some source code first."); $("manifest").focus(); return; }
+    busy(target, true, "Resolving dependencies");
+    try {
+      var data = await post("/api/scan", { content: content });
+      var truncation = data.truncated
+        ? '<p class="note" style="border:1px solid var(--rule);margin-bottom:16px;">Showing the first ' + data.limit + " dependencies.</p>"
+        : "";
+      target.innerHTML = renderSummary(data.summary) + truncation +
+        '<p class="u-label" style="margin:0 0 12px;">Scan results (worst first)</p>' +
+        data.results.map(function (r) { return renderRecord(r, true); }).join("");
+      recordLog(data.results);
+    } catch (err) {
+      showError(target, err.message);
+    } finally { busy(target, false); }
+  }
+
+  async function runFeed() {
+    var target = $("feed-results");
+    busy(target, true, "Pulling the newest packages from the index");
+    try {
+      var data = await call("/api/feed?limit=8", {});
+      if (!data.results.length) {
+        target.innerHTML = '<div class="error">The feed is unavailable from this host right now.</div>';
+        return;
+      }
+      var blocked = data.results.filter(function (r) { return r.verdict === "BLOCK"; }).length;
+      target.innerHTML = '<p class="u-label" style="margin:0 0 12px;">' + data.results.length +
+        " packages scored · " + blocked + " blocked</p>" +
+        data.results.map(function (r) { return renderRecord(r, true); }).join("");
+      recordLog(data.results);
+    } catch (err) {
+      showError(target, err.message);
+    } finally { busy(target, false); }
+  }
+
+  /* ---------- boot ---------- */
+
+  call("/api/corpus", {}).then(function (info) {
+    var total = info.npm_reference_names + info.pypi_reference_names;
+    $("meta-corpus").textContent = total + " names";
+
+    var labels = {
+      name_similarity: "Name similarity", footprint: "Registry footprint",
+      adoption: "Adoption", provenance: "Provenance",
+      install_execution: "Install-time execution", publisher: "Publisher history"
+    };
+    var rows = Object.keys(info.weights).map(function (k) {
+      return "<tr><td>" + (labels[k] || k) + "</td><td>" + Math.round(info.weights[k] * 100) + "%</td></tr>";
+    }).join("");
+    $("weights-table").querySelector("tbody").innerHTML = rows;
+
+    $("thresholds-table").querySelector("tbody").innerHTML =
+      "<tr><td>Block threshold</td><td>" + info.block_threshold + "</td></tr>" +
+      "<tr><td>Review threshold</td><td>" + info.review_threshold + "</td></tr>" +
+      "<tr><td>npm reference names</td><td>" + info.npm_reference_names + "</td></tr>" +
+      "<tr><td>PyPI reference names</td><td>" + info.pypi_reference_names + "</td></tr>";
+  }).catch(function () {
+    $("meta-corpus").textContent = "unavailable";
+  });
+})();
+</script>
+</body>
+</html>
